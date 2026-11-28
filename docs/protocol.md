@@ -25,25 +25,27 @@ Each running editor writes one JSON file:
   from killed editors are tolerated: the pi side checks process liveness via
   `kill(pid, 0)` and ignores dead ones.
 
-## Freshness model
+## Selection lifetime
 
-Two different clocks, do not confuse them:
+A reported `selection` means **the user has this selected right now**. pi injects
+whatever selection the state file carries, however long ago it was made: the
+user connected this editor with `/ide`, so a selection there is meant for the
+next prompt. Deciding when a selection is gone is the client's job:
 
-| Field | Meaning | Used for |
-|---|---|---|
-| `timestamp` | Last time the editor wrote the file (info only) | debugging, last-write insight |
-| `selection.selected_at` | When the user last *made* a selection (unix seconds) | freshness: pi injects the selection text only while fresh |
+- GUI editors (VS Code, JetBrains, Obsidian) report the editor's own selection;
+  clicking elsewhere clears it, and the client reports `null`.
+- Neovim keeps `'<`/`'>` after leaving visual mode, invisible on screen. The
+  client still reports them right after `<Esc>` (select, then switch to pi is the
+  common path), and drops them as soon as the cursor moves, the text changes, or
+  the window shows another buffer — the moments a GUI editor would clear its
+  selection.
 
-`selected_at` is **not** the write time. The Neovim client sets it to the moment
-the user left visual mode (or `now` while still inside visual mode), and keeps
-reporting the old marks afterwards. This is what lets the pi side tell "just
-selected, meant for this prompt" apart from "selected ten minutes ago, stale
-marks" — and never guess from registers.
+Two clocks remain in the file, both informational:
 
-The pi side defines one window, `SELECTION_FRESH_SECONDS = 60`:
-
-- selection `now - selected_at <= 60s` → **fresh**: injected in full; the pi-side pill shows the selection in its bubble
-- selection older → **stale**: treated as no selection, text is not injected
+| Field | Meaning |
+|---|---|
+| `timestamp` | Last time the editor wrote the file; `/ide` shows it as "last active" |
+| `selection.selected_at` | When the user last made a selection (unix seconds); pi does not use it to decide injection |
 
 ## Fields
 
@@ -137,9 +139,8 @@ Rules, because this block goes straight into a prompt:
 
 - `start`/`end` are normalized (start ≤ end, line-wise then column-wise), **1-based inclusive**.
 - `text` is the selected lines, joined with `\n`.
-- `selected_at`: unix seconds the user last made this selection; `null` if unknown
-  (e.g. marks restored from a session, no timestamp available — pi then treats
-  it as stale).
+- `selected_at`: unix seconds the user last made this selection; `null` if unknown.
+  Informational only (see selection lifetime).
 - Clients should report the exact column range for single-line selections and
   full lines for multi-line ones. Multi-line `start.column`/`end.column` refer
   to the first/last line edges only.
@@ -169,9 +170,10 @@ On every user prompt, while connected to a live editor with a real file:
   resolved against `cwd` first — handing the model a bare relative path makes it
   resolve against pi's cwd, which is a different iCloud container for an Obsidian
   vault and silently writes a shadow tree on `write`/`edit`.
-- Inject the selection text **only when fresh** (see freshness model).
-- Stale or absent selection → no selection section at all (matches Claude Code's
-  chip disappearing).
+- Inject the selection text whenever the state file reports one (see selection
+  lifetime); no time window.
+- No selection → no selection section at all (matches Claude Code's chip
+  disappearing).
 
 ## Status text (pi side)
 
@@ -231,6 +233,9 @@ claim every project under it.
 
 ## Changelog
 
+- **v0.2.1** — the 60s freshness window is gone: a reported selection is always
+  injected, and clients report only selections that are still live. Wire format
+  unchanged; `selected_at` becomes informational.
 - **v0.2** — `app` field; `argv` field (launch args for same-cwd disambiguation);
   `selection.selected_at` + freshness model; columns normalized to 1-based; no
   more register/recency guessing on the client.

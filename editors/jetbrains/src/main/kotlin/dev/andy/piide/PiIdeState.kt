@@ -109,7 +109,7 @@ internal fun escape(s: String): String {
  * 从项目当前选中的编辑器采集状态。必须在读锁下调用(EDT)。
  *
  * `lastSelectionAt` 来自 PiIdeTracker:协议里 selection.selected_at 表示
- * "用户最后一次做出非空选择的时刻",pi 端据此判断 60s 新鲜度。
+ * "用户最后一次做出非空选择的时刻",仅供参考;pi 端只要选区在就注入。
  */
 internal object PiIdeState {
 	fun build(project: Project, lastSelectionAt: Long?, nowSec: Long): EditorState {

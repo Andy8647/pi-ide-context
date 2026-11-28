@@ -72,9 +72,6 @@ filter) is sent.
   so the last window you touched wins; switching windows updates state on the
   next caret move or file switch. Tracking several windows at once needs a
   multi-instance state file name (protocol v0.3).
-- **Selection age after a file switch.** `selection.selected_at` is reset to
-  `null` on switch, matching the VS Code client — pi then treats the selection
-  as stale and injects only the file/cursor block.
 - **Non-local files** (screenshots, remote dev) report `file: null`.
 - **DataGrip consoles work, and their path is real.** A console is a plain
   `console.sql` under

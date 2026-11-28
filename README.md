@@ -105,9 +105,9 @@ pi starts (no IDE attached, ever)
 started from — no project/cwd filtering; you pick the relevant one
   ↓
 status shows the editor's glyph and the file's language glyph, plus the selection's
-line count while one is fresh (`  6 lines selected in main.ts`)
+line count while something is selected (`  6 lines selected in main.ts`)
   ↓
-ask pi → context injected automatically (selection fresh for 60s)
+ask pi → context injected automatically (the selection too, while it is selected)
   ↓
 /ide off (or pick "Disconnect" in the /ide list) → disconnect
 ```
@@ -127,10 +127,13 @@ When connected, every message you send to pi automatically includes:
   ```
 ```
 
-Selection text is injected only while fresh (within 60s of making it); after
-that the file/cursor context is still sent but the selection text is not — same
-as Claude Code's chip disappearing. When you send a message while a selection
-is fresh, the sent message also shows the selection as a gray quote line
+Selection text is injected whenever the editor still has it selected, however
+long ago you made it — you connected that editor on purpose, so a selection there
+is meant for the next message. Clear the selection and only the file/cursor
+context is sent — same as Claude Code's chip disappearing. In Neovim the
+selection survives `<Esc>` (select, then switch to pi) and goes away once the
+cursor moves or the text changes. When you send a message with a selection, the
+sent message also shows the selection as a gray quote line
 (`│ ↳ main.ts:40-45 · …`) inside its own box, so you can see exactly what was
 attached. Status text is pure ASCII (no Nerd Font
 needed). The `/ide` list shows each editor's directory and launch args
@@ -203,7 +206,7 @@ args (`argv`) so same-cwd instances can be told apart.
 
 **Pi side**: `before_agent_start` reads the JSON for the connected editor and injects
 formatted editor context (lightweight file/cursor/buffer every time; selection text
-only while fresh). Connecting is fully manual: `/ide` lists every live editor
+whenever the editor reports one). Connecting is fully manual: `/ide` lists every live editor
 without project filtering, and `/ide off` disconnects.
 
 The status it publishes through `ctx.ui.setStatus("pi-ide", …)` is two Nerd Font
@@ -211,11 +214,11 @@ glyphs: the connected editor's mark (Neovim, VS Code, Obsidian; a generic editor
 while nothing is connected, so the pill is always there) and the current file's
 language. No filename: the width is permanent, the name is not.
 
-What a fresh selection adds depends on where the sentence can go. With
+What a selection adds depends on where the sentence can go. With
 [pi-starline](https://github.com/Andy8647/pi-starline) 0.13 or newer it goes on the
 right end of the editor's top rule, `  6 lines selected in main.ts`, through
 Starline's [editor hint API](https://github.com/Andy8647/pi-starline/blob/main/docs/editor-hints.md);
-it clears when the selection goes stale, so what you see is exactly what the next
+it clears when the selection does, so what you see is exactly what the next
 message will carry, and the status only appends the count (`6L`). Without Starline
 the status line is the only place with room, and it says the whole thing:
 `  6 lines selected in main.ts`. Either way both facts stay on screen: whether
@@ -259,8 +262,8 @@ Editor state is written to `/tmp/pi-ide/<pid>.json`:
 }
 ```
 
-Columns are 1-based. `selected_at` drives the freshness window (60s on the pi
-side). The same protocol works for VS Code / Obsidian — just write this JSON. The pi
+Columns are 1-based. A reported `selection` means "selected right now"; pi injects
+it as is, and `selected_at` is informational. The same protocol works for VS Code / Obsidian — just write this JSON. The pi
 extension is editor-agnostic; all three clients (Neovim, VS Code, Obsidian)
 write it. See `editors/` for the VS Code and Obsidian clients.
 

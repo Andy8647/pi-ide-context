@@ -156,17 +156,20 @@ test("selection metadata uses the injected snapshot even if the editor switches 
 	assert.equal(f.entries.length, 1);
 });
 
-test("stale selections and unnamed buffers do not create selection metadata", async (t) => {
+test("an old selection the editor still reports is injected and recorded", async (t) => {
+	// issue #13:选完去挑 /skill、打字,过了一分钟也还是要带
 	const f = await setup(t);
-	const stale = state();
-	if (stale.active_buffer.selection) stale.active_buffer.selection.selected_at = 0;
-	writeState(stale);
+	const old = state();
+	if (old.active_buffer.selection) old.active_buffer.selection.selected_at = 0;
+	writeState(old);
 	const result = await f.inject();
-	assert.ok(result);
-	assert.ok(!JSON.stringify(result).includes("selection from"));
-	assert.equal(await f.send(), "explain this");
-	assert.deepEqual(f.entries, []);
+	assert.ok(JSON.stringify(result).includes("selection from main.ts"));
+	assert.ok((await f.send()).includes("↳ main.ts"));
+	assert.equal(f.entries.length, 1);
+});
 
+test("unnamed buffers do not create selection metadata", async (t) => {
+	const f = await setup(t);
 	const unnamed = state();
 	unnamed.active_buffer.file = null;
 	writeState(unnamed);

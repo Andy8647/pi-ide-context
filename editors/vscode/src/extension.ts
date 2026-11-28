@@ -3,8 +3,8 @@
  * 写 <state_dir>/<pid>.json,pi 扩展读取并注入 LLM 上下文。
  * 协议定义见 repo 根 docs/protocol.md;共享类型/文件 I/O 见 editors/shared/protocol.ts。
  *
- * v0.2 语义:列号 1-based;selection.selected_at = 用户最后一次做出非空选择的时刻
- * (VS Code 无 visual-mode 概念,取"选区变为非空"的瞬间),由 pi 端按 60s 新鲜度决定注入。
+ * v0.2 语义:列号 1-based;编辑器里有选区就上报,pi 端报了就注入,不看时间。
+ * selection.selected_at = 用户最后一次做出非空选择的时刻("选区变为非空"的瞬间),仅供参考。
  */
 
 import { basename, dirname } from "node:path";
@@ -115,7 +115,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			}
 			debouncedWrite();
 		}),
-		// 切换活动编辑器:新编辑器的选区年龄未知(可能来自会话恢复)→ 视为过期
+		// 切换活动编辑器:新编辑器的选区何时做出未知(可能来自会话恢复)
 		vscode.window.onDidChangeActiveTextEditor(() => {
 			lastSelectionAt = null;
 			writeActiveState();

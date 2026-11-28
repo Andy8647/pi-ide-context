@@ -26,7 +26,7 @@ export interface Selection {
 	start: Position;
 	end: Position;
 	text: string;
-	/** unix seconds the user last made this selection; null = unknown (treated stale) */
+	/** unix seconds the user last made this selection; null = unknown. Informational: pi injects any reported selection */
 	selected_at: number | null;
 }
 
