@@ -40,7 +40,6 @@ function deps(overrides: Partial<PillDeps> = {}): PillDeps {
 		connectedPid: () => null,
 		readState: async () => null,
 		scanLiveStates: async () => [],
-		isFreshSelection: () => true,
 		selectedLineCount: () => 3,
 		isContextExcluded: () => false,
 		connect: () => {},
@@ -116,17 +115,13 @@ test("an excluded file stays connected without advertising a selection", () => {
 	assert.ok(targets(content.body).some((line) => line.text === "✕ Disconnect"));
 });
 
-test("drops a stale selection", () => {
-	const state = editor({ active_buffer: { ...editor().active_buffer, selection: selection() } });
-	const content = bubbleContent(
-		state,
-		[state],
-		state.pid,
-		deps({ isFreshSelection: () => false }),
-		ctx,
-	);
+test("an old selection still shows while the editor reports it", () => {
+	const old = selection();
+	old.selected_at = 0;
+	const state = editor({ active_buffer: { ...editor().active_buffer, selection: old } });
+	const content = bubbleContent(state, [state], state.pid, deps(), ctx);
 
-	assert.ok(!content.body.some((line) => typeof line === "string" && line.includes("selected")));
+	assert.ok(content.body.some((line) => typeof line === "string" && line.includes("selected")));
 });
 
 test("one app, several products: the bubble names the product, not the vendor", () => {

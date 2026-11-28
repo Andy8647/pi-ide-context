@@ -1,8 +1,8 @@
 /**
  * 状态行 / 注入上下文 / 展示工具的回归测试。
  * v0.4 起不再有项目匹配逻辑,这里只覆盖留下的纯函数:
- *   - statusLine:新鲜选区换成行数;语言图标在无(或过期)选区时回来
- *   - formatContext:轻量块必带,selection 文本只在新鲜时附上,超长截断
+ *   - statusLine:有选区时追加行数;没有选区时只剩两个字形
+ *   - formatContext:轻量块必带,编辑器报了选区就附上文本(不看选了多久),超长截断
  *   - relTime / shortDir:展示格式
  *
  * 运行:node --test test/*.test.ts(经 `npm run verify` 跑)
@@ -65,7 +65,7 @@ function state(over: {
 }
 
 describe("statusLine", () => {
-	// 状态行保持两个字形:哪个编辑器、文件语言。有新鲜选区时在后面追加行数——
+	// 状态行保持两个字形:哪个编辑器、文件语言。有选区时在后面追加行数——
 	// 它说“这条消息带不带选区”,和“在编辑什么”是两件事,不互相顶掉。
 	const NVIM = "\ue6ae";
 	const TS = "\ue8ca";
@@ -74,7 +74,7 @@ describe("statusLine", () => {
 		assert.equal(statusLine(state({})), `${NVIM} ${TS}`);
 	});
 
-	it("a fresh selection appends its line count to the two glyphs", () => {
+	it("a selection appends its line count to the two glyphs", () => {
 		const fresh = state({
 			selection: { text: "x", selected_at: Date.now() / 1000 - 10, startLine: 40, endLine: 45 },
 		});
@@ -86,21 +86,19 @@ describe("statusLine", () => {
 		const fresh = state({
 			selection: { text: "x", selected_at: Date.now() / 1000 - 10, startLine: 40, endLine: 45 },
 		});
-		assert.equal(
-			statusLine(fresh, Date.now() / 1000, { words: true }),
-			`${NVIM} ${TS} 6 lines selected in main.ts`,
-		);
+		assert.equal(statusLine(fresh, { words: true }), `${NVIM} ${TS} 6 lines selected in main.ts`);
 	});
 
 	it("the long form stays short when there is nothing to report", () => {
-		assert.equal(statusLine(state({}), Date.now() / 1000, { words: true }), `${NVIM} ${TS}`);
+		assert.equal(statusLine(state({}), { words: true }), `${NVIM} ${TS}`);
 	});
 
-	it("a stale selection goes back to the language glyph, because nothing will carry it", () => {
-		const stale = state({
+	it("an old selection still counts while the editor reports it", () => {
+		// issue #13:选完去挑 skill、打字,超过一分钟也还是这条消息要带的选区
+		const old = state({
 			selection: { text: "x", selected_at: Date.now() / 1000 - 600, startLine: 40, endLine: 45 },
 		});
-		assert.equal(statusLine(stale), `${NVIM} ${TS}`);
+		assert.equal(statusLine(old), `${NVIM} ${TS} 6L`);
 	});
 
 	it("unnamed buffer (no file key at all) still shows the editor", () => {
@@ -114,7 +112,7 @@ describe("statusLine", () => {
 
 describe("formatContext", () => {
 	it("always includes the lightweight block", () => {
-		const out = formatContext(state({}), NOW);
+		const out = formatContext(state({}));
 		assert.match(out, /### IDE Context/);
 		assert.match(out, /\*\*File\*\*: `\/tmp\/proj\/main\.ts`/);
 		assert.match(out, /\*\*Cursor\*\*: line 42, column 10/);
@@ -148,7 +146,7 @@ describe("formatContext", () => {
 			},
 		};
 
-		const out = formatContext(grid, NOW);
+		const out = formatContext(grid);
 
 		// 表视图没有文件,[No Name] 是噪声
 		assert.doesNotMatch(out, /\*\*File\*\*/);
@@ -168,7 +166,7 @@ describe("formatContext", () => {
 			...state({ file: null }),
 			database: { table: "rooms", cell: { row: 2, column: "notes", value: null } },
 		};
-		assert.match(formatContext(grid, NOW), /\*\*Cell\*\*: row 2, notes = NULL/);
+		assert.match(formatContext(grid), /\*\*Cell\*\*: row 2, notes = NULL/);
 	});
 
 	it("vault-relative file (Obsidian) is resolved against cwd", () => {
@@ -179,7 +177,6 @@ describe("formatContext", () => {
 				file: "Career/review/career-review-八股-基础与后端.md",
 				cwd: "/Users/andy/Library/Mobile Documents/iCloud~md~obsidian/Documents/Vault",
 			}),
-			NOW,
 		);
 		assert.match(
 			out,
@@ -189,37 +186,33 @@ describe("formatContext", () => {
 
 	it("relative file with a non-absolute cwd stays as-is", () => {
 		// 非 FileSystemAdapter 的 vault:cwd 只是 vault 名,无从补全,别硬拼
-		const out = formatContext(state({ file: "Notes/foo.md", cwd: "MyVault" }), NOW);
+		const out = formatContext(state({ file: "Notes/foo.md", cwd: "MyVault" }));
 		assert.match(out, /\*\*File\*\*: `Notes\/foo\.md`/);
 	});
 
 	it("absolute file is never rewritten by cwd", () => {
-		const out = formatContext(state({ cwd: "/tmp/somewhere-else" }), NOW);
+		const out = formatContext(state({ cwd: "/tmp/somewhere-else" }));
 		assert.match(out, /\*\*File\*\*: `\/tmp\/proj\/main\.ts`/);
 	});
 
-	it("fresh selection embeds its text with a fence", () => {
-		const out = formatContext(
-			state({ selection: { text: "const a = 1;", selected_at: NOW - 5 } }),
-			NOW,
-		);
+	it("selection embeds its text with a fence", () => {
+		const out = formatContext(state({ selection: { text: "const a = 1;", selected_at: NOW - 5 } }));
 		assert.match(out, /\*\*Selection\*\*: lines 40-45/);
 		assert.match(out, /```typescript\nconst a = 1;\n```/);
 	});
 
-	it("stale selection injects no text", () => {
-		const out = formatContext(
-			state({ selection: { text: "secret", selected_at: NOW - 120 } }),
-			NOW,
-		);
-		assert.ok(!out.includes("Selection"));
-		assert.ok(!out.includes("secret"));
+	it("a selection made long ago is still injected while the editor reports it", () => {
+		const out = formatContext(state({ selection: { text: "old pick", selected_at: NOW - 3600 } }));
+		assert.match(out, /```typescript\nold pick\n```/);
+	});
+
+	it("no selection injects no text", () => {
+		assert.ok(!formatContext(state({ selection: null })).includes("Selection"));
 	});
 
 	it("selection over 2000 chars is truncated", () => {
 		const out = formatContext(
 			state({ selection: { text: "y".repeat(5000), selected_at: NOW - 5 } }),
-			NOW,
 		);
 		assert.match(out, /\.\.\. \(truncated\)/);
 		assert.ok(out.length < 3000);

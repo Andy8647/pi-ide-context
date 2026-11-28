@@ -2,8 +2,8 @@
 -- 写入 <state_dir>/<pid>.json,pi 扩展读取并注入 LLM 上下文
 -- 协议定义见 repo 根 docs/protocol.md
 --
--- v0.2 语义:列号统一 1-based;selection 带 selected_at(用户最后一次选择的时刻),
--- 由 pi 端按新鲜度决定是否注入,不再用寄存器猜"有没有选区"。
+-- v0.2 语义:列号统一 1-based;只上报「此刻还选着」的选区,pi 端报了就注入。
+-- 退出 visual 后什么时候算选区没了,见 selection_still_live。
 
 local M = {}
 
@@ -16,14 +16,34 @@ local uv = vim.uv or vim.loop
 local timer = nil
 
 --- 本进程内最后一次退出 visual 模式的时间(unix 秒);nil = 本进程还没主动选过。
--- 这是 selected_at 的来源:marks '< '> 在退出 visual 后一直残留,
--- 不能靠"有没有 marks"判断,要靠"上次选择是什么时候"。
+-- marks '< '> 在退出 visual 后一直残留,不能靠"有没有 marks"判断选区还在不在。
 local last_visual_exit = nil
 --- 最后一次退出时所在的 visual 模式("v" / "V" / "\22" block),用于退出后精确重建选区文本
 local last_visual_mode = nil
+--- 退出 visual 时所在的 buffer 和光标,以及进入 visual 时 buffer 的 changedtick
+local exit_buf = nil
+local exit_cursor = nil
+local visual_tick = nil
 
 local function is_visual_mode(mode)
   return mode == "v" or mode == "V" or mode == "\22"
+end
+
+--- 退出 visual 之后,那段选区还算不算「选着」。
+-- GUI 编辑器里点一下别处选区就没了;nvim 退出 visual 后 marks 一直在,屏幕上却看不见。
+-- 这里按 GUI 的直觉来:Esc 之后光标没动、内容没改、还在同一个 buffer,就还算选着
+-- (Esc 后切去 pi 提问是最常见的路径);光标一挪、一改、一换 buffer,就当取消了。
+-- 内容在 visual 里只可能被退出它的那个操作符改掉(d / c / > …),所以跟进入时的
+-- changedtick 比:选完直接 d 掉的那段不会再被当成选区。
+local function selection_still_live()
+  if last_visual_exit == nil or exit_buf ~= vim.api.nvim_get_current_buf() then
+    return false
+  end
+  if vim.b.changedtick ~= visual_tick then
+    return false
+  end
+  local c = vim.api.nvim_win_get_cursor(0)
+  return c[1] == exit_cursor[1] and c[2] == exit_cursor[2]
 end
 
 --- 把两个位置规范化为 (start, end)(行优先,同行比列;列 1-based byte)
@@ -89,8 +109,8 @@ local function get_buffer_state()
   local mode = vim.fn.mode()
   local in_visual = is_visual_mode(mode)
 
-  -- 选区:正在 visual 时用 getpos("v")/getpos(".")(实时 anchor);退出后才用 marks '< '> 重建。
-  -- selected_at 交给 pi 端判新鲜度——旧选区不注入、不误报。
+  -- 选区:正在 visual 时用 getpos("v")/getpos(".")(实时 anchor);退出后选区还算选着时
+  -- 才用 marks '< '> 重建。selected_at 只是信息,pi 端不再拿它判断要不要注入。
   --
   -- 注意:'< 只有*离开* visual 时才会写入,而且是 buffer-local。刚打开的 buffer 里
   -- 进 visual 时 line("'<") 还是 0,所以它只能当「非 visual 状态下有没有可重建的旧选区」
@@ -102,7 +122,7 @@ local function get_buffer_state()
   -- 1 行,marks 仍指向第 2、3 行)。getline 越过末尾返回空 list,后面的 #last
   -- 就会炸;夹回 buffer 范围,夹完为空就是“没有选区”。
   local mark_lnum = vim.fn.line("'<")
-  if in_visual or (mark_lnum > 0 and last_visual_exit ~= nil) then
+  if in_visual or (mark_lnum > 0 and selection_still_live()) then
     local a, b
     if in_visual then
       a = vim.fn.getpos("v")
@@ -233,6 +253,9 @@ end
 function M.setup(opts)
   last_visual_exit = nil
   last_visual_mode = nil
+  exit_buf = nil
+  exit_cursor = nil
+  visual_tick = nil
   vim.fn.mkdir(state_dir, "p", tonumber("700", 8))
   write_state()
 
@@ -256,14 +279,17 @@ function M.setup(opts)
     callback = write_state,
   })
 
-  -- 进入 visual:立即写入(marks 已就位,selected_at 用当前时刻)
+  -- 进入 visual:记下此刻的 changedtick,立即写入(selected_at 用当前时刻)
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = group,
     pattern = "*:v,*:V,*:\22",
-    callback = write_state,
+    callback = function()
+      visual_tick = vim.b.changedtick
+      write_state()
+    end,
   })
 
-  -- 退出 visual:记下选择完成时刻与模式,立即写入(这是 fresh 窗口的起点)
+  -- 退出 visual:记下选择完成的时刻、模式、位置,立即写入
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = group,
     pattern = "v:*,V:*,\22:*",
@@ -271,6 +297,8 @@ function M.setup(opts)
       local old = vim.v.event.old_mode
       last_visual_exit = os.time()
       last_visual_mode = (old == "v" or old == "V" or old == "\22") and old or "V"
+      exit_buf = vim.api.nvim_get_current_buf()
+      exit_cursor = vim.api.nvim_win_get_cursor(0)
       write_state()
     end,
   })

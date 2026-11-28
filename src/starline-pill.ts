@@ -198,7 +198,6 @@ export type PillDeps = {
 	connectedPid(): number | null;
 	readState(pid: number): Promise<EditorState | null>;
 	scanLiveStates(): Promise<EditorState[]>;
-	isFreshSelection(selection: Selection): boolean;
 	selectedLineCount(selection: Selection): number | null;
 	isContextExcluded(state: EditorState): boolean;
 	/** Connect to `state`, the same path `/ide` takes. */
@@ -230,7 +229,7 @@ function currentParts(state: EditorState, deps: PillDeps, excluded: boolean): st
 		);
 	}
 	const selection = buffer.selection;
-	if (selection && deps.isFreshSelection(selection)) {
+	if (selection) {
 		const lines = deps.selectedLineCount(selection);
 		parts.push(lines === null ? "selection" : `${lines} line${lines === 1 ? "" : "s"} selected`);
 	}

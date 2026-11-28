@@ -9,11 +9,11 @@
  * - 纯手动连接:session 启动不连任何 editor;`/ide` 列出所有存活 editor
  *   (不按项目/cwd 过滤,编辑器在哪启动、在干什么完全由用户判断),
  *   选一个才连;/ide off 断开。editor 进程退出后只通知,不自动重连
- * - 注入策略:每次 prompt 都带轻量上下文(file/cursor/buffer);
- *   selection 文本只在新鲜(≤60s)时注入
- * - selection 展示:带着新鲜选区发出的 user message 下方追加一行灰色
+ * - 注入策略:连着就每次 prompt 都带轻量上下文(file/cursor/buffer);
+ *   编辑器报上来有选区就带上选区全文。选区还在不在由编辑器端判断,pi 不按时间猜
+ * - selection 展示:带着选区发出的 user message 下方追加一行灰色
  *   `↳ file:start-end · 选中内容`(custom entry,持久化但不进 LLM context)
- * - 状态行:两个字形(编辑器 + 文件语言)。有新鲜选区时:装了 starline 就补计数
+ * - 状态行:两个字形(编辑器 + 文件语言)。有选区时:装了 starline 就补计数
  *   (` 17L`,句子在编辑器顶栏),没装就写全句(` 17 lines selected in x.ts`,
  *   pi 原生 footer 那一行有整个终端宽度)
  * - 装了 starline 的话,编辑器顶栏右端挂那句全句(`starline-hint.ts`),
@@ -122,8 +122,6 @@ export interface EditorState {
 // ---- 常量 ----
 
 const STATE_DIR = `${process.env.XDG_RUNTIME_DIR ?? join("/tmp")}/pi-ide`;
-/** selection 新鲜窗口:超过此时长(秒)的选区视为过期,不注入文本 */
-const SELECTION_FRESH_SECONDS = 60;
 /** 连接状态轮询间隔 */
 const POLL_MS = 1000;
 /** live 列表(所有存活 editor)的扫描间隔,单位是 poll tick。 */
@@ -178,10 +176,6 @@ function pidAlive(pid: number): boolean {
 	} catch (err) {
 		return (err as NodeJS.ErrnoException).code === "EPERM";
 	}
-}
-
-export function isFreshSelection(sel: Selection, nowSec = Date.now() / 1000): boolean {
-	return typeof sel.selected_at === "number" && nowSec - sel.selected_at <= SELECTION_FRESH_SECONDS;
 }
 
 /** 相对时间(用于 /ide 列表区分哪个实例刚动过) */
@@ -373,7 +367,7 @@ function rebuildSelectionLineMap(ctx: ExtensionContext): void {
 // ---- 状态文本 ----
 
 /**
- * 状态行:连上了哪个编辑器、当前文件是什么语言;有新鲜选区时再说选了多少。
+ * 状态行:连上了哪个编辑器、当前文件是什么语言;有选区时再说选了多少。
  *
  * 宽度分配看句子有没有地方说。装了 starline 时,全句在编辑器顶栏(`starline-hint.ts`),
  * pill 只补三格计数(` 17L`);没装时 pill 是唯一通道,而 pi 原生 footer 那一行有整个
@@ -383,24 +377,20 @@ function rebuildSelectionLineMap(ctx: ExtensionContext): void {
  * 无名 buffer 只显示编辑器图标:pill 是常驻的,断开时也显示通用图标,让“有没有
  * 连上”一眼可见。
  */
-export function statusLine(
-	state: EditorState,
-	nowSec = Date.now() / 1000,
-	opts: { words?: boolean } = {},
-): string {
+export function statusLine(state: EditorState, opts: { words?: boolean } = {}): string {
 	const buf = state.active_buffer;
 	const app = appIcon(state.app, state.product);
 	if (!buf.file) return app;
 	const language = languageIcon(buf.language ?? undefined, buf.file ?? undefined);
 	const sel = buf.selection;
-	const lines = sel && isFreshSelection(sel, nowSec) ? selectedLineCount(sel) : null;
+	const lines = sel ? selectedLineCount(sel) : null;
 	if (lines === null) return `${app} ${language}`;
 	if (opts.words) return selectionHintText(state, lines) ?? `${app} ${language} ${lines}L`;
 	return `${app} ${language} ${lines}L`;
 }
 
 // ---- 格式化 LLM 上下文 ----
-// 轻量块(file/cursor/buffer)每次注入;selection 文本仅当新鲜时附上。
+// 轻量块(file/cursor/buffer)每次注入;编辑器报了选区就附上 selection 文本。
 
 /**
  * 注入前把 file 补成绝对路径。Obsidian 的 active_buffer.file 是 vault 相对路径
@@ -415,7 +405,7 @@ function absoluteFile(file: string, cwd: string | undefined): string {
 	return resolve(cwd, file);
 }
 
-export function formatContext(state: EditorState, nowSec = Date.now() / 1000): string {
+export function formatContext(state: EditorState): string {
 	const buf = state.active_buffer;
 	const lines: string[] = [];
 	lines.push("### IDE Context");
@@ -431,7 +421,7 @@ export function formatContext(state: EditorState, nowSec = Date.now() / 1000): s
 	lines.push(`- **Buffer**: ${buf.lines_total} lines${buf.modified ? " (modified)" : ""}`);
 
 	const sel = buf.selection;
-	if (sel && isFreshSelection(sel, nowSec)) {
+	if (sel) {
 		const n = selectedLineCount(sel);
 		const range = n !== null ? `lines ${sel.start.line}-${sel.end.line}` : "selection";
 		const txt = sel.text.length > 2000 ? `${sel.text.slice(0, 2000)}\n... (truncated)` : sel.text;
@@ -552,13 +542,12 @@ function excluded(state: EditorState, ctx: ExtensionContext): boolean {
  * 编辑器顶栏那句话:下一个 prompt 到底会不会带上编辑器信息。
  *
  * 条件与 `before_agent_start` 里的一致。无名 buffer 和 ignore 掉的路径在那里就
- * 直接 return 了,上下文根本不会注入;选区过期也就不带。提示留着一个带不上的
- * 选区,比不提示更糟。
+ * 直接 return 了,上下文根本不会注入。提示留着一个带不上的选区,比不提示更糟。
  */
 function publishHintFor(state: EditorState, ctx: ExtensionContext): void {
 	const buf = state.active_buffer;
 	const sel = buf?.selection;
-	if (!buf?.file || !sel || !sel.text.trim() || !isFreshSelection(sel) || excluded(state, ctx)) {
+	if (!buf?.file || !sel || !sel.text.trim() || excluded(state, ctx)) {
 		publishSelectionHint(null);
 		return;
 	}
@@ -604,7 +593,7 @@ async function pollTick() {
 	if (s && pidAlive(connectedPid)) {
 		cachedState = s;
 		// 有 starline 时全句在编辑器顶栏,状态行只补计数;没有时状态行是唯一通道
-		setStatus(ctx, statusLine(s, undefined, { words: editorHintApi() === undefined }));
+		setStatus(ctx, statusLine(s, { words: editorHintApi() === undefined }));
 		publishHintFor(s, ctx);
 		lastLifecycleNotify = null; // 编辑器恢复后允许再次提示断连
 		return;
@@ -650,7 +639,7 @@ function connectTo(ctx: ExtensionContext, state: EditorState): void {
 	cachedLive = [state, ...cachedLive.filter((live) => live.pid !== state.pid)];
 	// 换了 editor 也要重发,即使文本恰好相同
 	lastStatusKey = null;
-	setStatus(ctx, statusLine(state, undefined, { words: editorHintApi() === undefined }));
+	setStatus(ctx, statusLine(state, { words: editorHintApi() === undefined }));
 	publishHintFor(state, ctx);
 	ctx.ui.notify(
 		`Connected to ${state.app} (PID ${state.pid}) — ${state.active_buffer.name}`,
@@ -776,7 +765,6 @@ export default function (pi: ExtensionAPI) {
 			connectedPid: () => connectedPid,
 			readState,
 			scanLiveStates,
-			isFreshSelection,
 			selectedLineCount,
 			isContextExcluded: (state) => excluded(state, ctx),
 			connect: connectTo,
@@ -851,7 +839,7 @@ export default function (pi: ExtensionAPI) {
 
 		const buf = state.active_buffer;
 		const sel = buf.selection;
-		if (sel && isFreshSelection(sel) && sel.text.trim()) {
+		if (sel?.text.trim()) {
 			pendingSelection = {
 				file: buf.name,
 				startLine: sel.start.line,

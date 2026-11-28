@@ -9,6 +9,29 @@ that version's [GitHub release](https://github.com/Andy8647/pi-ide-context/relea
 notes, so write it for someone reading the releases page, not for someone reading
 the diff. A tag with no section here fails the release before anything reaches npm.
 
+## [0.7.0] - 2026-11-28
+
+### Changed
+
+- **A selection is sent for as long as it is selected.** The 60-second window is
+  gone: while an editor is connected, anything you have selected in it goes with
+  the next message, however long ago you made it. Picking a `/skill:` command and
+  typing a question used to run past the window and drop the selection
+  ([#13](https://github.com/Andy8647/pi-ide-context/issues/13)). Clear the
+  selection in the editor to send only the file and cursor. The `/ide` list still
+  shows when each editor was last active.
+- **Neovim decides when a selection is over.** After `<Esc>` the selection still
+  counts while the cursor stays put, so select-then-switch-to-pi works; moving the
+  cursor, editing the text, or switching buffers drops it. Update the Neovim plugin
+  together with the pi extension: an older plugin keeps reporting its last
+  selection, which the extension would now send every time.
+
+### Fixed
+
+- **Neovim no longer reports text a visual delete just replaced.** After `Vjd`
+  the old marks pointed at the lines that moved up, and their new text was
+  reported as the selection.
+
 ## [0.6.4] - 2026-11-12
 
 ### Added

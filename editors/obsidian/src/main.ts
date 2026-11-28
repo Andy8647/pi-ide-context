@@ -5,7 +5,7 @@
  *
  * v0.2 语义:Obsidian 无 file:line:col,file 是 vault 相对路径(如 Notes/foo.md),
  * cursor/selection 用 CM6 的行/字符偏移(列 1-based,字符而非字节)。
- * selection.selected_at = 用户最后一次做出非空选择的时刻,由 pi 端按 60s 新鲜度决定注入。
+ * 有选区就上报,pi 端报了就注入;selection.selected_at = 用户最后一次做出非空选择的时刻,仅供参考。
  */
 
 import { EditorView } from "@codemirror/view";
